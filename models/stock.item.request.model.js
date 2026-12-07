@@ -182,6 +182,10 @@ const itemRequestSchema = new Schema(
     type: { type: String, enum: ITEM_REQUEST_TYPE_ARRAY, default: ITEM_REQUEST_TYPE.ISSUE },
     status: { type: String, enum: ITEM_REQUEST_STATUS_ARRAY, default: ITEM_REQUEST_STATUS.PENDING },
     channel: { type: String, enum: ITEM_REQUEST_CHANNEL_ARRAY, required: true },
+    // The API client (Administration → API Access) that sent it, on channel
+    // EXTERNAL_API. Its webhook is told about every change; only it can read
+    // the request back over the public API. Null on older rows.
+    apiClientId: { type: Schema.Types.ObjectId, ref: "api_clients", default: null },
 
     // Chosen by the requester; only this branch's stock can be issued.
     branchId: { type: Schema.Types.ObjectId, ref: "branches", required: true },
@@ -252,6 +256,7 @@ itemRequestSchema.index({ requestNumber: 1 }, { unique: true });
 itemRequestSchema.index({ branchId: 1, status: 1 });
 itemRequestSchema.index({ subscriberId: 1, createdAt: -1 });
 itemRequestSchema.index({ channel: 1, status: 1 });
+itemRequestSchema.index({ apiClientId: 1, createdAt: -1 });
 itemRequestSchema.index({ createdAt: -1 });
 // "Is this unit already on an open return?" — checked on every return/replace.
 itemRequestSchema.index({ "returnLines.inventoryItemId": 1 });
@@ -261,5 +266,7 @@ itemRequestSchema.plugin(actorStampPlugin);
 
 const StockItemRequestModel = mongoose.model("item_requests", itemRequestSchema, "item_requests");
 
+// PARTIAL is legacy (migrated to PENDING); kept here so an unmigrated row is
+// still treated as open rather than silently stuck.
 export const OPEN_REQUEST_STATUSES = [ITEM_REQUEST_STATUS.PENDING, ITEM_REQUEST_STATUS.PARTIAL];
 export default StockItemRequestModel;

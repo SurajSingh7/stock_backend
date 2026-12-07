@@ -236,22 +236,30 @@ export const ITEM_REQUEST_TYPE = {
 export const ITEM_REQUEST_TYPE_ARRAY = Object.values(ITEM_REQUEST_TYPE);
 
 /*
-    PENDING ──issue──► PARTIAL ──issue──► COMPLETED
-       │                  └──short close──► PARTIALLY_CLOSED
-       └──reject──► REJECTED ──requester edits & resends──► PENDING
-                       └──requester withdraws──► WITHDRAWN (final)
+  Since 2026-12 (ISSUE only, the requesting website cannot end a request):
+
+    PENDING ──issue all──────────────► CLOSED         (automatic)
+       │  (1/3 given is still PENDING)
+       ├──store: Short Close (≥1 given)► SHORT_CLOSED  (reason)
+       └──store: Decline   (0 given)──► DECLINED      (reason)
 
   Worked out from the lines (ITEM_REQUEST_LINE_STATUS): once every line is
-  done or closed (and, for a return, everything is back) the request is
-  COMPLETED — or PARTIALLY_CLOSED if any line was closed short. The store
-  decides everything except the resend and the withdraw. The requester cannot
-  cancel an open request — only withdraw a REJECTED one it no longer wants
-  (until then its categories stay blocked for that subscriber and branch, so
-  it is resent rather than asked for afresh). Needing more after a close is a
-  new request.
+  given in full or closed, the request is CLOSED, or SHORT_CLOSED if a line was
+  closed short, or DECLINED if nothing was given at all. Only the store ends a
+  request; needing more is simply a new request.
+
+  LEGACY values below are what the previous process stored. Nothing sets them
+  any more. scripts/migrate-item-request-statuses.js moves PARTIAL → PENDING,
+  COMPLETED → CLOSED and PARTIALLY_CLOSED → SHORT_CLOSED. REJECTED / WITHDRAWN
+  rows are left as they were (decided 2026-12-03) and stay readable under All.
+  The values remain in the enum so those documents keep validating.
 */
 export const ITEM_REQUEST_STATUS = {
   PENDING: "PENDING",
+  CLOSED: "CLOSED",
+  SHORT_CLOSED: "SHORT_CLOSED",
+  DECLINED: "DECLINED",
+  // legacy, never set now
   PARTIAL: "PARTIAL",
   COMPLETED: "COMPLETED",
   PARTIALLY_CLOSED: "PARTIALLY_CLOSED",
@@ -259,6 +267,14 @@ export const ITEM_REQUEST_STATUS = {
   WITHDRAWN: "WITHDRAWN",
 };
 export const ITEM_REQUEST_STATUS_ARRAY = Object.values(ITEM_REQUEST_STATUS);
+
+// The statuses the current process uses: the store's tabs and the public API.
+export const ITEM_REQUEST_CURRENT_STATUSES = [
+  ITEM_REQUEST_STATUS.PENDING,
+  ITEM_REQUEST_STATUS.CLOSED,
+  ITEM_REQUEST_STATUS.SHORT_CLOSED,
+  ITEM_REQUEST_STATUS.DECLINED,
+];
 
 /*
   One outgoing line of a request — derived, never stored:
@@ -273,9 +289,10 @@ export const ITEM_REQUEST_LINE_STATUS = {
 };
 
 /*
-  Who raised the request. Each caller only ever sees and edits its own, and the
-  test simulator's rows can be found and removed in one query once the real
-  website is connected.
+  Who raised the request. EXTERNAL_API = the public API (/api/public/v1),
+  narrowed further by the request's apiClientId. TEST_SIMULATOR is legacy: the
+  Request Simulator was removed in 2026-12, and the value remains for its old
+  rows and for the People Directory mock provider.
 */
 export const ITEM_REQUEST_CHANNEL = {
   EXTERNAL_API: "EXTERNAL_API",
@@ -878,3 +895,36 @@ export const ALERT_ESCALATION_STATUS = {
   CANCELLED: "CANCELLED",
 };
 export const ALERT_ESCALATION_STATUS_ARRAY = Object.values(ALERT_ESCALATION_STATUS);
+
+/* ── Public API (Administration → API Access) ────────────────────────────── */
+
+// Who an API client is: another company, or one of our own systems. Same
+// mechanism for both — the type is a label for the admin, plus a filter.
+export const API_CLIENT_TYPE = {
+  EXTERNAL: "EXTERNAL",
+  INTERNAL: "INTERNAL",
+};
+export const API_CLIENT_TYPE_ARRAY = Object.values(API_CLIENT_TYPE);
+
+// SUSPENDED refuses every key of the client at once, without revoking them —
+// the switch to flip while something is being looked into.
+export const API_CLIENT_STATUS = {
+  ACTIVE: "ACTIVE",
+  SUSPENDED: "SUSPENDED",
+};
+export const API_CLIENT_STATUS_ARRAY = Object.values(API_CLIENT_STATUS);
+
+// There is no sandbox database, so a TEST key reads the real data but can
+// never write — safe to hand a partner while they build their integration.
+export const API_KEY_ENV = {
+  LIVE: "LIVE",
+  TEST: "TEST",
+};
+export const API_KEY_ENV_ARRAY = Object.values(API_KEY_ENV);
+
+// Which branches a client's data is limited to.
+export const API_BRANCH_SCOPE = {
+  ALL: "ALL",
+  SELECTED: "SELECTED",
+};
+export const API_BRANCH_SCOPE_ARRAY = Object.values(API_BRANCH_SCOPE);

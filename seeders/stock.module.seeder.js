@@ -119,9 +119,6 @@ export const MODULE_DEFINITIONS = [
   { key: "repairs", name: "Repair & Warranty", actions: withMenu(["READ", "REPORT", "MANAGE"]) },
   // Stock with our own people — handing out and taking back are separate.
   { key: "employee-items", name: "Employee Items", actions: withMenu(["READ", "ASSIGN", "RETURN"]) },
-  // "test-simulator" (🧪 the Request Simulator) is deliberately NOT seeded, so it
-  // never reaches production. Dev databases that already have it keep it; its
-  // routes stay behind requirePermission("test-simulator", …).
 
   /*
     Alerts & Escalations — one module per tab, so each page can be granted on

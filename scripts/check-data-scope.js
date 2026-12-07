@@ -293,14 +293,9 @@ const UNSCOPED_BY_DESIGN = {
   // requests), not by branch — the NOC website is not an HRMS user and has no
   // branch scope to apply.
   "item-requests": {
-    resendRequest: "requester side, scoped by channel",
-    getForRequester: "requester side, scoped by channel",
-    listForRequester: "requester side, scoped by channel",
-    holdingsForRequester: "requester side, scoped by channel and subscriber",
-    _resolveReturnSide: "requester side — checks the request's own earlier returns, scoped by channel and subscriber",
-    _assertCategoriesNotOpen: "requester side — one open issue per category, scoped by subscriber and branch",
-    withdrawRequest: "requester side, scoped by channel",
-    _openElsewhere: "warning only — the same subscriber's open requests at other branches, request number and branch name only",
+    getForRequester: "requester side, scoped by channel and API client",
+    listForRequester: "requester side, scoped by channel and API client",
+    _openOnOtherRequests: "warning only — the same subscriber's other open requests, request number and branch name only",
   },
   invoices: {
     _invoicedQtyByLine: "PO cap must sum every invoice",
