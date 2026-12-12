@@ -104,7 +104,9 @@ export const MODULE_DEFINITIONS = [
   // because it is the step that actually creates stock — the person typing up
   // a 300-row draft need not be the one allowed to put it on the books. An
   // APPROVE action joins here if approval is ever wanted.
-  { key: "opening-stock", name: "Opening Stock", actions: withMenu(["CREATE", "READ", "UPDATE", "DELETE", "POST"]) },
+  // CANCEL takes a posted entry back (wrong product etc.) while its units are
+  // untouched — granted apart from POST, it removes stock.
+  { key: "opening-stock", name: "Opening Stock", actions: withMenu(["CREATE", "READ", "UPDATE", "DELETE", "POST", "CANCEL"]) },
   // The same entries for stock already with someone (posting makes it
   // ASSIGNED to them) — its own module, so who may say "X has had this for
   // years" is granted apart from who counts the shelves.
@@ -119,9 +121,6 @@ export const MODULE_DEFINITIONS = [
   { key: "repairs", name: "Repair & Warranty", actions: withMenu(["READ", "REPORT", "MANAGE"]) },
   // Stock with our own people — handing out and taking back are separate.
   { key: "employee-items", name: "Employee Items", actions: withMenu(["READ", "ASSIGN", "RETURN"]) },
-  // "test-simulator" (🧪 the Request Simulator) is deliberately NOT seeded, so it
-  // never reaches production. Dev databases that already have it keep it; its
-  // routes stay behind requirePermission("test-simulator", …).
 
   /*
     Alerts & Escalations — one module per tab, so each page can be granted on

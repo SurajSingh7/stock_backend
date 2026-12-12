@@ -111,6 +111,17 @@ const openingStockEntrySchema = new Schema(
     // apart from updatedBy because posting is the one act that makes stock.
     postedBy: { type: actorSchema, default: null },
 
+    // CANCELLED only — who took a posted entry back, when and why.
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: actorSchema, default: null },
+    cancelReason: { type: String, trim: true, default: "" },
+    // "Cancel & Copy to New Draft": the draft made from this entry's lines,
+    // and on that draft, the entry it was copied from.
+    copiedToEntryId: { type: Schema.Types.ObjectId, ref: "opening_stock_entries", default: null },
+    copiedToEntryNumber: { type: String, trim: true, default: "" },
+    copiedFromEntryId: { type: Schema.Types.ObjectId, ref: "opening_stock_entries", default: null },
+    copiedFromEntryNumber: { type: String, trim: true, default: "" },
+
     isActive: { type: Boolean, default: true },
     deletedAt: { type: Date, default: null },
   },

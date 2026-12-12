@@ -22,7 +22,6 @@ import StockItemRequestController from "../controllers/stock.item.request.contro
 import StockRepairController from "../controllers/stock.repair.controller.js";
 import { LostEntryController, DeadEntryController } from "../controllers/stock.lost.entry.controller.js";
 import StockEmployeeItemController from "../controllers/stock.employee.item.controller.js";
-import StockTestSimulatorController from "../controllers/stock.test.simulator.controller.js";
 import { uploadOpeningStockSheet } from "../helpers/stock.opening.stock.excel.helper.js";
 import { uploadInvoiceSerialSheet } from "../helpers/stock.invoice.serial.excel.helper.js";
 import StockAccessControlController from "../controllers/stock.access.control.controller.js";
@@ -34,6 +33,7 @@ import StockReportController from "../controllers/stock.report.controller.js";
 import { uploadPaymentProofs } from "../helpers/stock.payment.upload.helper.js";
 import { requirePermission, requirePermissionForQueryModule } from "../middlewares/stock.permission.middleware.js";
 import alertRoutes from "./v1.alert.routes.js";
+import StockApiClientController from "../controllers/stock.api.client.controller.js";
 
 const router = express.Router();
 
@@ -70,6 +70,24 @@ router.post("/access-control/delegate", authenticate, requireAdmin, StockAccessC
 // ─── Audit Log ───────────────────────────────────────────────────────────────
 router.get("/audit-log/entity", authenticate, requireAdmin, StockAuditLogController.getEntityHistory);
 router.get("/audit-log/activity", authenticate, requireAdmin, StockAuditLogController.getActivityLog);
+
+// ─── API Access (public API clients and keys) ─────────────────────────────────
+// Admin only, like Access Control: handing out API keys is handing out access.
+// Static segments (/catalog, /logs) before /:id.
+router.get("/api-clients/catalog", authenticate, requireAdmin, StockApiClientController.catalog);
+router.get("/api-clients/logs", authenticate, requireAdmin, StockApiClientController.logs);
+router.get("/api-clients", authenticate, requireAdmin, StockApiClientController.list);
+router.post("/api-clients", authenticate, requireAdmin, StockApiClientController.create);
+router.get("/api-clients/:id", authenticate, requireAdmin, StockApiClientController.getById);
+router.put("/api-clients/:id", authenticate, requireAdmin, StockApiClientController.update);
+router.patch("/api-clients/:id/status", authenticate, requireAdmin, StockApiClientController.setStatus);
+router.get("/api-clients/:id/usage", authenticate, requireAdmin, StockApiClientController.usage);
+router.post("/api-clients/:id/webhook/test", authenticate, requireAdmin, StockApiClientController.webhookTest);
+router.get("/api-clients/:id/webhook/deliveries", authenticate, requireAdmin, StockApiClientController.webhookDeliveries);
+router.post("/api-clients/:id/webhook/deliveries/:deliveryId/retry", authenticate, requireAdmin, StockApiClientController.retryWebhookDelivery);
+router.post("/api-clients/:id/keys", authenticate, requireAdmin, StockApiClientController.createKey);
+router.patch("/api-clients/:id/keys/:keyId", authenticate, requireAdmin, StockApiClientController.renameKey);
+router.patch("/api-clients/:id/keys/:keyId/revoke", authenticate, requireAdmin, StockApiClientController.revokeKey);
 
 // ─── Field Definitions ────────────────────────────────────────────────────────
 router.post("/field-definitions", authenticate, requirePermission("field-definitions", "CREATE"), StockFieldDefinitionController.createFieldDefinition);
@@ -408,6 +426,8 @@ router.get("/opening-stock/:id", authenticate, requirePermission("opening-stock"
 router.put("/opening-stock/:id", authenticate, requirePermission("opening-stock", "UPDATE"), StockOpeningStockController.update);
 router.delete("/opening-stock/:id", authenticate, requirePermission("opening-stock", "DELETE"), StockOpeningStockController.remove);
 router.patch("/opening-stock/:id/post", authenticate, requirePermission("opening-stock", "POST"), StockOpeningStockController.post);
+// Posted by mistake → cancel (units leave stock); body { reason, copyToDraft }.
+router.patch("/opening-stock/:id/cancel", authenticate, requirePermission("opening-stock", "CANCEL"), StockOpeningStockController.cancel);
 
 // ─── Opening Issued Stock ──────────────────────────────────────────────────────
 // Stock already with one person (employee or subscriber) before this system —
@@ -447,20 +467,20 @@ router.post(
 // Raised by the NOC / broadband website (routes/external.routes.js) or the test
 // simulator below; issued, short-closed or rejected here. Static paths first.
 router.get("/item-requests/status-counts", authenticate, requirePermission("item-requests", "READ"), StockItemRequestController.statusCounts);
-router.get("/item-requests/type-counts", authenticate, requirePermission("item-requests", "READ"), StockItemRequestController.typeCounts);
 router.get("/item-requests/subscribers", authenticate, requirePermission("item-requests", "READ"), StockItemRequestController.subscribersWithItems);
 router.get("/item-requests/subscribers/:subscriberId", authenticate, requirePermission("item-requests", "READ"), StockItemRequestController.subscriberItems);
 router.get("/item-requests", authenticate, requirePermission("item-requests", "READ"), StockItemRequestController.list);
 router.get("/item-requests/:id", authenticate, requirePermission("item-requests", "READ"), StockItemRequestController.getById);
 router.get("/item-requests/:id/units", authenticate, requirePermission("item-requests", "ISSUE"), StockItemRequestController.availableUnits);
 router.patch("/item-requests/:id/issue", authenticate, requirePermission("item-requests", "ISSUE"), StockItemRequestController.issue);
-router.patch("/item-requests/:id/receive", authenticate, requirePermission("item-requests", "RECEIVE"), StockItemRequestController.receive);
-// Replace one row: old back and/or new out — needs both rights.
-router.patch("/item-requests/:id/swap", authenticate, requirePermission("item-requests", "RECEIVE"), requirePermission("item-requests", "ISSUE"), StockItemRequestController.swap);
 router.patch("/item-requests/:id/short-close", authenticate, requirePermission("item-requests", "SHORT_CLOSE"), StockItemRequestController.shortClose);
 // One line of a request closed short — the same right as closing all of it.
 router.patch("/item-requests/:id/lines/:lineId/close", authenticate, requirePermission("item-requests", "SHORT_CLOSE"), StockItemRequestController.closeLine);
-router.patch("/item-requests/:id/reject", authenticate, requirePermission("item-requests", "REJECT"), StockItemRequestController.reject);
+// Decline (nothing given yet) reuses the REJECT action that roles already
+// hold, so nobody has to be granted anything new for the renamed step.
+router.patch("/item-requests/:id/decline", authenticate, requirePermission("item-requests", "REJECT"), StockItemRequestController.decline);
+// Send the API client's webhook for this request again.
+router.post("/item-requests/:id/webhook/retry", authenticate, requirePermission("item-requests", "ISSUE"), StockItemRequestController.retryWebhook);
 
 // ─── Lost Items ─────────────────────────────────────────────────────────────────
 // Report units lost (or found again); every entry waits for approval. Static
@@ -507,17 +527,6 @@ router.get("/employee-items/employees", authenticate, requirePermission("employe
 router.get("/employee-items/items", authenticate, requirePermission("employee-items", "READ"), StockEmployeeItemController.employeeItems);
 router.post("/employee-items/assign", authenticate, requirePermission("employee-items", "ASSIGN"), StockEmployeeItemController.assign);
 router.post("/employee-items/return", authenticate, requirePermission("employee-items", "RETURN"), StockEmployeeItemController.returnItems);
-
-// ─── 🧪 Request Simulator (TEST ONLY — remove when the real website is live) ───
-// Plays the requesting website; see services/stock.test.simulator.service.js.
-router.get("/test-simulator/meta", authenticate, requirePermission("test-simulator", "READ"), StockTestSimulatorController.meta);
-router.get("/test-simulator/subscribers", authenticate, requirePermission("test-simulator", "READ"), StockTestSimulatorController.listSubscribers);
-router.get("/test-simulator/subscribers/:subscriberId/items", authenticate, requirePermission("test-simulator", "READ"), StockTestSimulatorController.holdings);
-router.post("/test-simulator/subscribers", authenticate, requirePermission("test-simulator", "CREATE"), StockTestSimulatorController.createSubscriber);
-router.post("/test-simulator/subscribers/:subscriberId/requests", authenticate, requirePermission("test-simulator", "REQUEST"), StockTestSimulatorController.sendRequest);
-router.get("/test-simulator/requests/:requestId", authenticate, requirePermission("test-simulator", "READ"), StockTestSimulatorController.getRequest);
-router.put("/test-simulator/requests/:requestId", authenticate, requirePermission("test-simulator", "REQUEST"), StockTestSimulatorController.resendRequest);
-router.post("/test-simulator/requests/:requestId/withdraw", authenticate, requirePermission("test-simulator", "REQUEST"), StockTestSimulatorController.withdrawRequest);
 
 // ─── Stock Transfer ───────────────────────────────────────────────────────────
 /*

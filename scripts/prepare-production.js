@@ -54,6 +54,7 @@ const STEPS = [
   { id: "migrate-notifications-to-alerts", kind: "script", title: "Old notifications → Alerts (drops the notifications module + collection)", dry: [], apply: ["--apply"], colls: [...PERMISSION_COLLS, "notifications", "alert_templates", "alert_rules", "audit_logs"] },
   { id: "migrate-stock-page-modules", kind: "script", title: "inventory-items → 4 Stock page modules (old one switched off)", dry: [], apply: ["--apply"], colls: PERMISSION_COLLS },
   { id: "migrate-transfer-modules", kind: "script", title: "transfer-requests → 3 Stock Transfer modules (old one switched off)", dry: [], apply: ["--apply"], colls: PERMISSION_COLLS },
+  { id: "migrate-item-request-statuses", kind: "script", title: "Item Requests → Pending / Closed / Short Closed / Declined (+ old simulator module off)", dry: [], apply: ["--apply"], colls: ["item_requests", "modules"] },
   ...(has("--with-alerts") ? [
     { id: "seed-low-stock-alert", kind: "script", title: "Alert templates + rule: low stock", noDry: true, apply: [], colls: ["alert_templates", "alert_rules", "audit_logs"] },
     { id: "seed-transfer-alerts", kind: "script", title: "Alert templates + rules: stock transfer", noDry: true, apply: [], colls: ["alert_templates", "alert_rules", "audit_logs"] },

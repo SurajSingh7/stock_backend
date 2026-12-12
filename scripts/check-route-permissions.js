@@ -17,7 +17,7 @@ const AUTH_ONLY_ROUTES = [
   { path: "/gst-rates/active", method: "get" },
 ];
 
-const ADMIN_ONLY_PREFIXES = ["/access-control", "/audit-log"];
+const ADMIN_ONLY_PREFIXES = ["/access-control", "/audit-log", "/api-clients"];
 
 const isAuthOnly = (path, method) =>
   AUTH_ONLY_ROUTES.some((r) => r.path === path && r.method === method);

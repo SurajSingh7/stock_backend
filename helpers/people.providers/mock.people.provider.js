@@ -1,4 +1,4 @@
-import StockTestSimulatorSubscriberModel from "../../models/stock.test.simulator.model.js";
+import StockSubscriberModel from "../../models/stock.subscriber.model.js";
 import { ASSIGNEE_KIND, ITEM_REQUEST_CHANNEL } from "../../constants/stock.enums.js";
 
 /*
@@ -6,15 +6,14 @@ import { ASSIGNEE_KIND, ITEM_REQUEST_CHANNEL } from "../../constants/stock.enums
   format are known (set PEOPLE_API_URL and the http provider takes over; see
   ./index.js).
 
-  Employees are the fixed list below — codes start with TST so test data is
-  easy to find and remove. Subscribers are the Request Simulator's own
-  subscribers: the simulator plays the website, so the people it holds are
-  the website's people, on its channel (TEST_SIMULATOR) — stock entered
-  against them shows up when the simulator asks what they hold.
+  Employees are the fixed list below; codes start with TST so test data is
+  easy to find and remove. Subscribers are the ones the NOC website has sent
+  item requests for (the stock `subscribers` registry, channel EXTERNAL_API).
+  The Request Simulator that used to supply them was removed in 2026-12.
 
   TO REMOVE once the real API is live: this file, and the "mock" entry in
   ./index.js. Directory rows with source EXTERNAL and an employee code
-  starting TST, or channel TEST_SIMULATOR, are test data.
+  starting TST are test data.
 */
 
 const TEST_EMPLOYEES = [
@@ -43,20 +42,20 @@ const employeeOf = (e) => ({
 const subscriberOf = (s) => ({
   kind: ASSIGNEE_KIND.SUBSCRIBER,
   externalId: String(s._id),
-  name: s.customerName || s.username,
-  phone: s.mobile || "",
+  name: s.extraFields?.name || s.username || s.orderId,
+  phone: s.extraFields?.mobile || "",
   email: "",
   orderId: s.orderId,
   username: s.username,
   serviceType: s.serviceType,
-  extraFields: { Address: s.address, Plan: s.plan },
+  extraFields: s.extraFields || {},
 });
 
 const mockPeopleProvider = {
   name: "mock",
   isTest: true,
   // The channel subscribers found here belong to.
-  channel: ITEM_REQUEST_CHANNEL.TEST_SIMULATOR,
+  channel: ITEM_REQUEST_CHANNEL.EXTERNAL_API,
 
   async search(q, { kind = null, limit = 20 } = {}) {
     const needle = String(q).trim().toLowerCase();
@@ -68,8 +67,9 @@ const mockPeopleProvider = {
     }
     if (!kind || kind === ASSIGNEE_KIND.SUBSCRIBER) {
       const rx = { $regex: escapeRegex(String(q).trim()), $options: "i" };
-      const rows = await StockTestSimulatorSubscriberModel.find({
-        $or: [{ orderId: rx }, { username: rx }, { customerName: rx }, { mobile: rx }],
+      const rows = await StockSubscriberModel.find({
+        channel: ITEM_REQUEST_CHANNEL.EXTERNAL_API,
+        $or: [{ orderId: rx }, { username: rx }, { "extraFields.name": rx }, { "extraFields.mobile": rx }],
       })
         .limit(limit)
         .lean();
@@ -84,7 +84,7 @@ const mockPeopleProvider = {
       return e ? employeeOf(e) : null;
     }
     if (!/^[0-9a-f]{24}$/i.test(String(externalId))) return null;
-    const s = await StockTestSimulatorSubscriberModel.findById(externalId).lean();
+    const s = await StockSubscriberModel.findById(externalId).lean();
     return s ? subscriberOf(s) : null;
   },
 };

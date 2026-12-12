@@ -1,13 +1,20 @@
 import fs from "fs/promises";
 import path from "path";
+import {
+  whatsappApiUrl as baseUrl,
+  whatsappApiKey,
+  whatsappFrom as fromNumber,
+  isWhatsappConfigured as isConfigured,
+  WHATSAPP_NOT_CONFIGURED,
+} from "./whatsapp.config.js";
 
 /*
   WhatsApp through chatflow (our own Baileys gateway, D:\@own\chatflow).
 
-  .env:
-    CHATFLOW_URL      e.g. http://localhost:5200   (the API lives under /v1)
-    CHATFLOW_API_KEY  cf_live_…  — an API key made in chatflow → API Keys
-    CHATFLOW_FROM     optional; our number (digits). Empty = the key's default
+  .env (shared WhatsApp names, see whatsapp.config.js):
+    WHATSAPP_API_URL  e.g. http://localhost:5200   (the API lives under /v1)
+    WHATSAPP_API_KEY  cf_live_…  — an API key made in chatflow → API Keys
+    WHATSAPP_FROM     optional; our number (digits). Empty = the key's default
 
   chatflow takes a message into its own send queue and answers at once; it
   reaches WhatsApp later, at the number's pace. So a successful POST means
@@ -18,16 +25,6 @@ import path from "path";
   after chatflow already took the message, the retry gets the same message
   back instead of a second one.
 */
-const env = (key) => (process.env[key] || "").trim();
-const baseUrl = () => env("CHATFLOW_URL").replace(/\/+$/, "");
-// chatflow matches the number exactly, country code included — a bare
-// 10-digit Indian number in .env gets its 91 here.
-const fromNumber = () => {
-  const d = env("CHATFLOW_FROM").replace(/\D/g, "");
-  return d.length === 10 ? `91${d}` : d;
-};
-const isConfigured = () => Boolean(baseUrl() && env("CHATFLOW_API_KEY"));
-
 const STATUS_MAP = {
   queued: "SENDING",
   missed: "SENDING",
@@ -40,7 +37,7 @@ const STATUS_MAP = {
 };
 
 async function call(method, route, { json, form } = {}) {
-  const headers = { Authorization: `Bearer ${env("CHATFLOW_API_KEY")}` };
+  const headers = { Authorization: `Bearer ${whatsappApiKey()}` };
   let body;
   if (json) {
     headers["Content-Type"] = "application/json";
@@ -71,7 +68,7 @@ const whatsappChatflowProvider = {
   status() {
     return isConfigured()
       ? { configured: true, detail: `chatflow at ${baseUrl()}` }
-      : { configured: false, detail: "Set CHATFLOW_URL and CHATFLOW_API_KEY in .env" };
+      : { configured: false, detail: "Set WHATSAPP_API_URL and WHATSAPP_API_KEY in .env" };
   },
 
   // Live check for the Channels tab: is our number connected?
@@ -81,13 +78,13 @@ const whatsappChatflowProvider = {
       const { numbers = [] } = await call("GET", "/numbers");
       const from = fromNumber();
       if (!numbers.length) return { configured: true, connected: false, detail: "This API key has no WhatsApp number" };
-      // A CHATFLOW_FROM the key can't use would fail every send — say so
+      // A WHATSAPP_FROM the key can't use would fail every send — say so
       // instead of reporting the key's default number as connected.
       if (from && !numbers.some((n) => n.number === from)) {
         return {
           configured: true,
           connected: false,
-          detail: `CHATFLOW_FROM ${from} is not a number of this API key (it has ${numbers.map((n) => n.number).join(", ")}). Fix CHATFLOW_FROM in .env or leave it empty.`,
+          detail: `WHATSAPP_FROM ${from} is not a number of this API key (it has ${numbers.map((n) => n.number).join(", ")}). Fix WHATSAPP_FROM in .env or leave it empty.`,
         };
       }
       const number = (from && numbers.find((n) => n.number === from)) || numbers.find((n) => n.default) || numbers[0];
@@ -104,7 +101,7 @@ const whatsappChatflowProvider = {
 
   // WhatsApp groups this key may post to — for the group picker.
   async listGroups() {
-    if (!isConfigured()) throw new Error("WhatsApp is not configured — set CHATFLOW_URL and CHATFLOW_API_KEY in .env");
+    if (!isConfigured()) throw new Error(WHATSAPP_NOT_CONFIGURED);
     const query = fromNumber() ? `?from=${fromNumber()}` : "";
     const { groups = [] } = await call("GET", `/groups${query}`);
     return groups.map((g) => ({ id: g.id, name: g.name, from: g.from }));
@@ -112,7 +109,7 @@ const whatsappChatflowProvider = {
 
   async send(message) {
     if (!isConfigured()) {
-      throw Object.assign(new Error("WhatsApp is not configured — set CHATFLOW_URL and CHATFLOW_API_KEY in .env"), {
+      throw Object.assign(new Error(WHATSAPP_NOT_CONFIGURED), {
         permanent: true,
       });
     }

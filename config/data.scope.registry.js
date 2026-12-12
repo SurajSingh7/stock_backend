@@ -73,8 +73,6 @@ export const DATA_SCOPE_REGISTRY = {
   "dead-approval": { branch: "branchId" },
   // Units with employees still belong to the branch whose stock they are.
   "employee-items": { branch: "branchId" },
-  // 🧪 TEST ONLY — the simulator's pretend subscribers belong to no branch.
-  "test-simulator": {},
   // Stock Transfer. A request belongs to the branch that asked (My
   // Requests) or the branch asked (Requests to Us); Transfer History shows it
   // to both. Each action still checks its own side (asker / sender).
