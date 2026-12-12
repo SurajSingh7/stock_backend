@@ -157,6 +157,21 @@ const transitSchema = new mongoose.Schema(
   { _id: false }
 );
 
+/*
+  Why this unit stopped being stock without ever moving — the entry that
+  brought it in was cancelled (Opening Stock posted by mistake). Set together
+  with isActive false; the unit's serials are freed at the same time.
+*/
+const cancellationSchema = new mongoose.Schema(
+  {
+    reason: { type: String, trim: true, default: "" },
+    at: { type: Date, default: null },
+    refId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    refNumber: { type: String, trim: true, default: "" },
+  },
+  { _id: false }
+);
+
 const stockInventoryItemSchema = new mongoose.Schema(
   {
     productDefinitionId: {
@@ -223,6 +238,7 @@ const stockInventoryItemSchema = new mongoose.Schema(
     repair: { type: repairSchema, default: null },
     lost: { type: lostSchema, default: null },
     lock: { type: lockSchema, default: null },
+    cancellation: { type: cancellationSchema, default: null },
     // A vendor swap links both ways: the faulty unit points at the unit sent
     // in its place, and that one (source VENDOR_REPLACEMENT) back at it.
     replacedByItemId: { type: mongoose.Schema.Types.ObjectId, ref: "inventory_items", default: null },

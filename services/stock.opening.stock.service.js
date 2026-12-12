@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import StockOpeningStockModel from "../models/stock.opening.stock.model.js";
 import StockProductDefinitionModel from "../models/stock.product.definition.model.js";
 import StockInventoryItemModel from "../models/stock.inventory.item.model.js";
+import StockInventoryItemMovementModel from "../models/stock.inventory.item.movement.model.js";
 import StockVendorModel from "../models/stock.vendor.model.js";
 import StockCategoryModel from "../models/stock.category.model.js";
 import StockCategoryService from "./stock.category.service.js";
@@ -144,6 +145,15 @@ const postedStatus = (line) => {
     throw new AppError(`${line.productName || "A line"}: Beyond Repair is no longer entered here — change it to Faulty, then write it off on Dead Items`, 400);
   return ITEM_STATUS.AVAILABLE;
 };
+
+// What posting made of a line, for checking it later — never throws (an old
+// entry may hold a BEYOND_REPAIR line, posted as SCRAPPED back then).
+const postedStatusOf = (line) =>
+  line.workingState === OPENING_STOCK_STATE.FAULTY
+    ? ITEM_STATUS.FAULTY
+    : line.workingState === OPENING_STOCK_STATE.BEYOND_REPAIR
+      ? ITEM_STATUS.SCRAPPED
+      : ITEM_STATUS.AVAILABLE;
 
 const ymd = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 
@@ -447,7 +457,7 @@ export default class StockOpeningStockService {
 
     const [rows, total, byStatus] = await Promise.all([
       StockOpeningStockModel.find(filter)
-        .select("entryNumber kind branchId entryDate remarks status issuedTo issuedSince postedAt postedBy createdBy createdAt lines.productDefinitionId lines.productName lines.unit lines.quantity lines.trackingMethod lines.workingState")
+        .select("entryNumber kind branchId entryDate remarks status issuedTo issuedSince postedAt postedBy cancelledAt cancelledBy cancelReason copiedToEntryId copiedToEntryNumber copiedFromEntryId copiedFromEntryNumber createdBy createdAt lines.productDefinitionId lines.productName lines.unit lines.quantity lines.trackingMethod lines.workingState")
         .populate({ path: "branchId", select: "name code" })
         // The branch each person belonged to, for the Created By / Posted By details.
         .populate({ path: "createdBy.branchId", model: "branches", select: "name" })
@@ -540,7 +550,8 @@ export default class StockOpeningStockService {
     const entry = await StockOpeningStockModel.findOne({ _id: id, isActive: true }).session(session);
     if (!entry) throw new Error("Opening stock entry not found");
     assertDataScope(entry, dataAccess, kindOf(kind));
-    if (entry.status !== OPENING_STOCK_STATUS.DRAFT) throw new AppError("Only a draft entry can be changed — this one is already posted", 400);
+    if (entry.status !== OPENING_STOCK_STATUS.DRAFT)
+      throw new AppError(`Only a draft entry can be changed — this one is already ${entry.status === OPENING_STOCK_STATUS.CANCELLED ? "cancelled" : "posted"}`, 400);
     return entry;
   }
 
@@ -691,6 +702,193 @@ export default class StockOpeningStockService {
       entityType: ENTITY_TYPE, entityId: entry._id, action: "POST", actor: user, before, after: entry.toObject(),
     });
     return StockOpeningStockService._withIssues(entry, session);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Cancel — take a posted entry back (Opening Stock, store, only)          */
+  /* ---------------------------------------------------------------------- */
+
+  /*
+    For an entry posted by mistake (wrong product, wrong branch …). Allowed
+    only while EVERY unit it made is exactly as posting left it: same branch,
+    same status, nothing on its timeline but RECEIVED, not locked, not split.
+    One unit that moved on refuses the whole cancel and says where it is —
+    taking stock back from under a request, a transfer or a person would leave
+    their history pointing at nothing.
+
+    The units leave stock (isActive false, with `cancellation`) and their
+    serials are freed, so the corrected entry can carry them again. Their
+    RECEIVED row stays — the timeline is append-only — and a CANCELLED row
+    follows it; reports leave out receipts of cancelled entries.
+
+    copyToDraft: also a new DRAFT with the same lines, to correct and post.
+  */
+  static async cancel(id, body, kind, user, session, dataAccess) {
+    if (kindOf(kind) !== OPENING_STOCK_KIND.STORE) throw new AppError("Only an Opening Stock (store) entry can be cancelled", 400);
+    const reason = toText(body?.reason, 500);
+    if (!reason) throw new AppError("Reason is required to cancel an entry", 400);
+    const copyToDraft = body?.copyToDraft === true;
+
+    const entry = await StockOpeningStockModel.findOne({ _id: id, isActive: true }).session(session);
+    if (!entry) throw new Error("Opening stock entry not found");
+    assertDataScope(entry, dataAccess, OPENING_STOCK_KIND.STORE);
+    if (entry.status === OPENING_STOCK_STATUS.CANCELLED) throw new AppError(`${entry.entryNumber} is already cancelled`, 400);
+    if (entry.status !== OPENING_STOCK_STATUS.POSTED) throw new AppError("Only a posted entry can be cancelled — a draft can simply be deleted", 400);
+    const before = entry.toObject();
+
+    // Every unit this entry made — by its source, so a line missing its
+    // inventoryItemId still counts.
+    const items = await StockInventoryItemModel.find({ "source.type": ITEM_SOURCE.OPENING_STOCK, "source.refId": entry._id })
+      .session(session)
+      .lean();
+    const itemIds = items.map((it) => it._id);
+
+    const lineOf = new Map(
+      entry.lines.map((l, i) => [String(l.inventoryItemId || ""), { line: l, index: i }]).filter(([k]) => k)
+    );
+    // A batch moved in part (transfer) leaves a new batch with the same source;
+    // that one is on no line, so it is named after its product.
+    const nameOfProduct = new Map(entry.lines.map((l) => [String(l.productDefinitionId), l.productName]));
+    const labelOf = (it) => {
+      const hit = lineOf.get(String(it._id));
+      const serial = (it.identifiers || [])[0]?.split(":").slice(1).join(":");
+      const name = hit?.line.productName || nameOfProduct.get(String(it.productDefinitionId)) || "Item";
+      if (serial) return `${name} ${serial}`;
+      return hit ? `${name} (line ${hit.index + 1})` : `${name} (part of a batch)`;
+    };
+
+    const [laterMoves, splitFrom, swaps] = await Promise.all([
+      StockInventoryItemMovementModel.find({ inventoryItemId: { $in: itemIds }, type: { $ne: ITEM_MOVEMENT_TYPE.RECEIVED } })
+        .select("inventoryItemId type ref.refNumber")
+        .sort({ at: -1 })
+        .session(session)
+        .lean(),
+      // A batch split on a transfer: the new batch's rows point back here.
+      StockInventoryItemMovementModel.distinct("relatedItemId", { relatedItemId: { $in: itemIds } }).session(session),
+      StockInventoryItemModel.distinct("replacesItemId", { replacesItemId: { $in: itemIds } }).session(session),
+    ]);
+    const movedBy = new Map();
+    laterMoves.forEach((m) => { if (!movedBy.has(String(m.inventoryItemId))) movedBy.set(String(m.inventoryItemId), m); });
+    const split = new Set(splitFrom.map(String));
+    const swapped = new Set(swaps.map(String));
+
+    const STATUS_TEXT = {
+      ASSIGNED: "is issued / assigned to someone",
+      IN_TRANSIT: "is on a stock transfer",
+      IN_REPAIR: "is out for repair",
+      DEBITED: "is on a debit note",
+      REPLACED: "was replaced by the vendor",
+      LOST: "is marked lost",
+      SCRAPPED: "was written off",
+      FAULTY: "was reported faulty",
+      AVAILABLE: "is available again after a change",
+    };
+
+    const blocked = [];
+    const found = new Set(items.map((it) => String(it._id)));
+    const missing = entry.lines.filter((l) => l.inventoryItemId && !found.has(String(l.inventoryItemId))).length;
+    if (missing) blocked.push(`${missing} unit(s) of this entry can no longer be found`);
+    for (const it of items) {
+      const key = String(it._id);
+      const hit = lineOf.get(key);
+      const expected = hit ? postedStatusOf(hit.line) : null;
+      const label = labelOf(it);
+      const move = movedBy.get(key);
+      let why = null;
+      if (!hit) why = "was split off this entry's stock and moved on";
+      else if (!it.isActive) why = "is no longer in stock";
+      else if (move) why = `has moved since posting (${move.type.replace(/_/g, " ").toLowerCase()}${move.ref?.refNumber ? ` · ${move.ref.refNumber}` : ""})`;
+      else if (it.lock?.type) why = `is held on ${it.lock.refNumber || "another entry"}`;
+      else if (it.transit?.transferId) why = `is on transfer ${it.transit.transferNumber || ""}`.trim();
+      else if (it.assignedTo) why = STATUS_TEXT.ASSIGNED;
+      else if (String(it.branchId) !== String(entry.branchId)) why = "is now at another branch";
+      else if (expected && it.status !== expected) why = STATUS_TEXT[it.status] || `is now ${it.status}`;
+      else if (hit?.line.trackingMethod === TRACKING_METHODS.QUANTITY && round3(it.quantity ?? 0) !== round3(hit.line.quantity ?? 0))
+        why = `quantity changed (${round3(it.quantity ?? 0)} of ${round3(hit.line.quantity ?? 0)} left)`;
+      else if (split.has(key)) why = "part of it was moved to another batch";
+      else if (swapped.has(key)) why = "has a vendor replacement linked to it";
+      if (why) blocked.push(`${label} ${why}`);
+    }
+    if (blocked.length) {
+      const shown = blocked.slice(0, 5).join("; ");
+      const more = blocked.length > 5 ? ` … and ${blocked.length - 5} more` : "";
+      throw new AppError(`Can't cancel ${entry.entryNumber} — ${blocked.length} unit(s) are no longer as posted: ${shown}${more}`, 400);
+    }
+
+    const now = new Date();
+    const actor = actorSnapshot(user);
+    const cancellation = { reason, at: now, refId: entry._id, refNumber: entry.entryNumber };
+    // The filter repeats the checks, so a unit touched in the last moment is
+    // not taken — the counts then differ and the whole cancel rolls back.
+    const res = await StockInventoryItemModel.updateMany(
+      { _id: { $in: itemIds }, isActive: true, branchId: entry.branchId, lock: null, assignedTo: null, transit: null },
+      {
+        // deletedBy is the actor snapshot (actorStampPlugin), not an id.
+        $set: { isActive: false, deletedAt: now, deletedBy: actor, cancellation },
+        $unset: { identifiers: 1 },
+      },
+      { session }
+    );
+    if (res.modifiedCount !== itemIds.length)
+      throw new AppError(`Can't cancel ${entry.entryNumber} — some units changed while cancelling, open the entry again and retry`, 409);
+
+    await StockItemMovementService.record(
+      items.map((it) => ({
+        inventoryItemId: it._id,
+        productDefinitionId: it.productDefinitionId,
+        type: ITEM_MOVEMENT_TYPE.CANCELLED,
+        at: now,
+        quantity: it.quantity ?? null,
+        fromBranchId: it.branchId ?? null,
+        status: it.status,
+        ref: { type: ITEM_MOVEMENT_REF.OPENING_STOCK, refId: entry._id, refNumber: entry.entryNumber },
+        // Read on the timeline as "Entry cancelled: OS-… — <reason>".
+        note: `${entry.entryNumber} — ${reason}`,
+      })),
+      session
+    );
+
+    entry.status = OPENING_STOCK_STATUS.CANCELLED;
+    entry.cancelledAt = now;
+    entry.cancelledBy = actor;
+    entry.cancelReason = reason;
+
+    // The copy: the same lines as plain draft lines — no unit links — under a
+    // new number. Serials were freed above, so they are not reported as
+    // already in stock.
+    let draft = null;
+    if (copyToDraft) {
+      const entryNumber = await nextDocumentNumber({ model: StockOpeningStockModel, field: "entryNumber", prefix: KIND[OPENING_STOCK_KIND.STORE].prefix, session });
+      const lines = before.lines.map(({ _id, inventoryItemId, ...l }) => l); // eslint-disable-line no-unused-vars
+      [draft] = await StockOpeningStockModel.create(
+        [
+          {
+            entryNumber,
+            kind: OPENING_STOCK_KIND.STORE,
+            branchId: entry.branchId,
+            entryDate: entry.entryDate,
+            remarks: entry.remarks,
+            lines,
+            copiedFromEntryId: entry._id,
+            copiedFromEntryNumber: entry.entryNumber,
+          },
+        ],
+        { session }
+      );
+      entry.copiedToEntryId = draft._id;
+      entry.copiedToEntryNumber = draft.entryNumber;
+      await StockAuditLogService.recordAudit({
+        entityType: ENTITY_TYPE, entityId: draft._id, action: "CREATE", actor: user, before: null, after: draft.toObject(),
+      });
+    }
+
+    await entry.save({ session });
+    await StockAuditLogService.recordAudit({
+      entityType: ENTITY_TYPE, entityId: entry._id, action: "CANCEL", actor: user, before, after: entry.toObject(),
+    });
+
+    const out = await StockOpeningStockService._withIssues(entry, session);
+    return { ...out, unitsRemoved: itemIds.length, draft: draft ? { _id: draft._id, entryNumber: draft.entryNumber } : null };
   }
 
   /* ---------------------------------------------------------------------- */

@@ -6,10 +6,12 @@ import StockCategoryModel from "../models/stock.category.model.js";
 import StockBranchModel from "../models/stock.branch.model.js";
 import StockLowStockStateModel from "../models/stock.low.stock.state.model.js";
 import StockInvoiceAdjustmentModel from "../models/stock.invoice.adjustment.model.js";
+import StockOpeningStockModel from "../models/stock.opening.stock.model.js";
 import StockCategoryService from "./stock.category.service.js";
 import { resolveDimensionAllowList } from "../helpers/data.scope.helper.js";
 import {
   ITEM_STATUS, ITEM_APPROVAL_STATUS, ITEM_MOVEMENT_TYPE, ITEM_MOVEMENT_REF, STOCK_LEVEL, ASSIGNEE_KIND, ADJUSTMENT_TYPE,
+  OPENING_STOCK_STATUS,
 } from "../constants/stock.enums.js";
 
 /*
@@ -30,6 +32,17 @@ import {
 */
 
 const toId = (id) => new mongoose.Types.ObjectId(String(id));
+
+/*
+  Opening Stock entries that were cancelled — their units left stock, but
+  their RECEIVED rows stay on the (append-only) timeline. Receipts count
+  movements, so these are left out, or Total Received would still hold them.
+  Few, and only ever OPENING_STOCK refs — a plain $nin is enough.
+*/
+const cancelledReceipts = async () => {
+  const ids = await StockOpeningStockModel.distinct("_id", { status: OPENING_STOCK_STATUS.CANCELLED });
+  return ids.length ? { "ref.refId": { $nin: ids } } : {};
+};
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -182,9 +195,10 @@ export default class StockProductStockService {
     const branchIds = branches.map((b) => b._id);
     const pid = toId(productDefinitionId);
 
+    const notCancelled = await cancelledReceipts();
     const [received, items, draws] = await Promise.all([
       StockInventoryItemMovementModel.aggregate([
-        { $match: { productDefinitionId: pid, type: ITEM_MOVEMENT_TYPE.RECEIVED, toBranchId: { $in: branchIds } } },
+        { $match: { productDefinitionId: pid, type: ITEM_MOVEMENT_TYPE.RECEIVED, toBranchId: { $in: branchIds }, ...notCancelled } },
         // A swap (old unit REPLACED) is not a receipt — see summary().
         { $lookup: { from: "inventory_items", localField: "relatedItemId", foreignField: "_id", as: "rel" } },
         {
@@ -351,6 +365,7 @@ export default class StockProductStockService {
     if (to) { const d = new Date(to); d.setHours(23, 59, 59, 999); range.$lte = d; }
     const dated = Object.keys(range).length > 0;
 
+    const notCancelled = await cancelledReceipts();
     const [moves, held, draws, legacy] = await Promise.all([
       StockInventoryItemMovementModel.aggregate([
         {
@@ -359,6 +374,7 @@ export default class StockProductStockService {
             type: { $in: [ITEM_MOVEMENT_TYPE.RECEIVED, ITEM_MOVEMENT_TYPE.TRANSFERRED] },
             $or: [{ toBranchId: { $in: branchIds } }, { fromBranchId: { $in: branchIds } }],
             ...(dated ? { at: range } : {}),
+            ...notCancelled,
           },
         },
         // A vendor replacement's RECEIVED row points at the unit it replaced.

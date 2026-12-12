@@ -426,6 +426,8 @@ router.get("/opening-stock/:id", authenticate, requirePermission("opening-stock"
 router.put("/opening-stock/:id", authenticate, requirePermission("opening-stock", "UPDATE"), StockOpeningStockController.update);
 router.delete("/opening-stock/:id", authenticate, requirePermission("opening-stock", "DELETE"), StockOpeningStockController.remove);
 router.patch("/opening-stock/:id/post", authenticate, requirePermission("opening-stock", "POST"), StockOpeningStockController.post);
+// Posted by mistake → cancel (units leave stock); body { reason, copyToDraft }.
+router.patch("/opening-stock/:id/cancel", authenticate, requirePermission("opening-stock", "CANCEL"), StockOpeningStockController.cancel);
 
 // ─── Opening Issued Stock ──────────────────────────────────────────────────────
 // Stock already with one person (employee or subscriber) before this system —

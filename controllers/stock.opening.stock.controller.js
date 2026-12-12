@@ -82,6 +82,12 @@ export default class StockOpeningStockController {
     }
   }
 
+  // Opening Stock only — take a posted entry back while its units are
+  // untouched; body { reason, copyToDraft }.
+  static cancel = inTransaction(log, "Opening stock entry cancelled", (req, session) =>
+    StockOpeningStockService.cancel(req.params.id, req.body, OPENING_STOCK_KIND.STORE, actingUser(req), session, req.dataAccess)
+  );
+
   static parseUpload = handled(log, "File read successfully", (req) =>
     StockOpeningStockService.parseUpload(req.params.productId, req.file)
   );

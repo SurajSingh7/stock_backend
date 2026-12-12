@@ -193,6 +193,10 @@ export const ITEM_MOVEMENT_TYPE = {
   // Taken off in Correct & Resend — it never went, so it is AVAILABLE again
   // at the sending branch.
   TRANSFER_REMOVED: "TRANSFER_REMOVED",
+  // The entry that brought the unit in was cancelled (Opening Stock posted by
+  // mistake) — the unit is no longer stock. Its RECEIVED row stays; reports
+  // leave out receipts of cancelled entries.
+  CANCELLED: "CANCELLED",
 };
 
 // Who an ASSIGNED unit is with: a customer (via an Item Request) or one of our
@@ -309,6 +313,13 @@ export const ITEM_REQUEST_CHANNEL_ARRAY = Object.values(ITEM_REQUEST_CHANNEL);
 export const OPENING_STOCK_STATUS = {
   DRAFT: "DRAFT",
   POSTED: "POSTED",
+  /*
+    A posted Opening Stock (store) entry taken back — e.g. posted with the
+    wrong product. Allowed only while every unit it made is untouched; its
+    units leave stock (isActive false, serials freed) and the entry stays on
+    record with the reason. Final.
+  */
+  CANCELLED: "CANCELLED",
 };
 export const OPENING_STOCK_STATUS_ARRAY = Object.values(OPENING_STOCK_STATUS);
 
